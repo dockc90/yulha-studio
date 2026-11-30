@@ -58,6 +58,7 @@ import { ShortsProject, MotionEffectType, SubtitleFontFamily, SubtitleEffectStyl
 import { VOICE_OPTIONS } from '../data/voices';
 import { playDistinctVoicePreview, stopAllVoicePreviews } from '../utils/voicePlayer';
 import { InstagramBadge, YouTubeBadge } from './BrandIcons';
+import { SajuThumbnailStudio } from './SajuThumbnailStudio';
 
 const VideoRendererModal = lazy(() =>
   import('./VideoRendererModal').then((m) => ({ default: m.VideoRendererModal }))
@@ -99,6 +100,9 @@ export const SajuFactStudio: React.FC<SajuFactStudioProps> = ({
   onSendToPublishHub,
   onBack,
 }) => {
+  // Workspace mode: 60s video studio vs. Thumbnail studio
+  const [workspaceMode, setWorkspaceMode] = useState<'video' | 'thumbnail'>('video');
+
   // Uploaded media state
   const [cardType, setCardType] = useState<SajuCardType>('lucky_card');
   const [trendyStyle, setTrendyStyle] = useState<SajuTrendyStyle>('mz_viral');
@@ -791,16 +795,16 @@ export const SajuFactStudio: React.FC<SajuFactStudioProps> = ({
                 PROJECT SAJUFACT × YULHA STUDIO
               </span>
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 text-[11px] font-medium text-indigo-100">
-                9:16 릴스 · 유튜브 쇼츠 60초 자동 제작
+                메인 스튜디오 · 60초 릴스/쇼츠 & 고클릭률 썸네일 제작
               </span>
             </div>
 
             <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight">
-              사주팩트 행운·사주카드 60초 동영상 제작실
+              사주카드 60초 동영상 & 썸네일 스튜디오
             </h1>
             <p className="text-xs sm:text-sm text-indigo-100/80 max-w-2xl leading-relaxed">
               사주팩트 카드 이미지와 사주 사이트 캡쳐를 올리면(또는 <kbd className="px-1.5 py-0.5 rounded bg-white/15 text-[11px] font-mono">Ctrl+V</kbd> 붙여넣기),
-              트렌디한 60초 릴스·쇼츠 대본을 작성하고 <strong className="text-amber-300">ElevenLabs v4 성우</strong>로 영상까지 원클릭 렌더링합니다.
+              트렌디한 60초 릴스·쇼츠 대본과 <strong className="text-amber-300">ElevenLabs v4 성우 영상</strong>부터 <strong className="text-amber-200">맞춤 썸네일</strong>까지 한 곳에서 완성합니다.
             </p>
           </div>
 
@@ -916,6 +920,68 @@ export const SajuFactStudio: React.FC<SajuFactStudioProps> = ({
         </div>
       </div>
 
+      {/* MAIN MODE SWITCHER: 60s Video Studio vs. Thumbnail Studio */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white rounded-2xl p-2 border border-[#E9E9E7] shadow-2xs">
+        <div className="grid grid-cols-2 gap-1.5 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={() => setWorkspaceMode('video')}
+            className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
+              workspaceMode === 'video'
+                ? 'bg-[#17132b] text-white shadow-sm'
+                : 'text-[#787774] hover:text-[#191919] hover:bg-[#FBFBFA]'
+            }`}
+          >
+            <Film className="w-4 h-4 text-amber-300" />
+            <span>60초 동영상 제작</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setWorkspaceMode('thumbnail')}
+            className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
+              workspaceMode === 'thumbnail'
+                ? 'bg-[#17132b] text-white shadow-sm'
+                : 'text-[#787774] hover:text-[#191919] hover:bg-[#FBFBFA]'
+            }`}
+          >
+            <ImageIcon className="w-4 h-4 text-amber-300" />
+            <span>썸네일 제작실</span>
+            <span
+              className={`text-[10px] px-1.5 py-0.5 rounded-full font-extrabold ${
+                workspaceMode === 'thumbnail'
+                  ? 'bg-amber-400 text-[#17132b]'
+                  : 'bg-amber-100 text-amber-800'
+              }`}
+            >
+              {scriptDraft ? '대본 연동' : 'NEW'}
+            </span>
+          </button>
+        </div>
+
+        <div className="px-2 text-[11px] text-[#787774] flex items-center gap-2 justify-between sm:justify-end">
+          <span>
+            업로드 카드 <strong className="text-[#191919]">{cardImages.length}장</strong> · 캡쳐{' '}
+            <strong className="text-[#191919]">{captureImages.length}장</strong>
+          </span>
+        </div>
+      </div>
+
+      {workspaceMode === 'thumbnail' ? (
+        <SajuThumbnailStudio
+          cardImages={cardImages}
+          captureImages={captureImages}
+          cardType={cardType}
+          trendyStyle={trendyStyle}
+          cardTitleHint={cardTitleHint}
+          scriptDraft={scriptDraft}
+          watermarkHandle={visualConfig.watermarkHandle}
+          onUploadCardFiles={(files) => handleAddImages(files, 'card')}
+          onLoadSampleDemo={handleLoadSampleDemo}
+          onToast={showToast}
+        />
+      ) : (
+        <>
       {/* STEP 1: MEDIA UPLOAD & TRENDY STYLE CONFIGURATION */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left 7 cols: Card Upload + Site Capture Upload */}
@@ -1325,6 +1391,17 @@ export const SajuFactStudio: React.FC<SajuFactStudioProps> = ({
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isGenerating ? 'animate-spin' : ''}`} />
                   <span>다른 각도로 대본 새로고침</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWorkspaceMode('thumbnail');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold transition cursor-pointer"
+                >
+                  <ImageIcon className="w-3.5 h-3.5 text-amber-600" />
+                  <span>썸네일 만들기</span>
                 </button>
                 <button
                   type="button"
@@ -1999,6 +2076,8 @@ export const SajuFactStudio: React.FC<SajuFactStudioProps> = ({
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
 
       {/* Lazy VideoRendererModal for 60s MP4/WebM Export with ElevenLabs v4 & Auto Subtitles */}

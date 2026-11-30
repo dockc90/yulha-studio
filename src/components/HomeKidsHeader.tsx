@@ -39,7 +39,7 @@ export const HomeKidsHeader: React.FC<StudioHeaderProps> = ({
             {/* Logo & Brand: Sensory Minimalist */}
             <button
               type="button"
-              onClick={() => setCurrentTab('templates')}
+              onClick={() => setCurrentTab('sajufact')}
               className="inline-flex items-center gap-2 sm:gap-2.5 text-left group transition cursor-pointer focus:outline-none shrink-0"
             >
               <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#1E1E1E] via-[#2A2B32] to-[#4338CA] flex items-center justify-center text-white text-xs font-black shadow-xs shrink-0 group-hover:scale-105 transition-all">
@@ -60,31 +60,48 @@ export const HomeKidsHeader: React.FC<StudioHeaderProps> = ({
               </div>
             </button>
 
-            {/* Universal Categories Filter (데스크톱 전용 - 노션 스타일) */}
-            <div className="hidden lg:flex items-center gap-1 bg-[#F1F1EF] p-1 rounded-xl border border-[#E3E2DE] text-xs">
-              {[
-                { id: 'all', label: '전체 콘텐츠' },
-                { id: 'home', label: '홈 & 리빙' },
-                { id: 'daily', label: '일상 · 브이로그' },
-                { id: 'kids', label: '키즈 · 패밀리' },
-                { id: 'cafe_travel', label: '공간 · 감성' },
-              ].map((cat) => (
-                <button
-                  key={cat.id}
-                  onClick={() => setActiveCategory(cat.id as UniversalCategory)}
-                  className={`inline-flex items-center justify-center px-3 py-1.5 rounded-lg text-xs transition-all leading-none cursor-pointer ${
-                    activeCategory === cat.id
-                      ? 'bg-white text-[#37352F] shadow-xs font-semibold'
-                      : 'text-[#787774] hover:text-[#37352F] hover:bg-white/60 font-medium'
-                  }`}
-                >
-                  <span>{cat.label}</span>
-                </button>
-              ))}
-            </div>
+            {/* Universal Categories Filter (일반 템플릿 뷰 전용) */}
+            {currentTab === 'templates' && (
+              <div className="hidden lg:flex items-center gap-1 bg-[#F1F1EF] p-1 rounded-xl border border-[#E3E2DE] text-xs">
+                {[
+                  { id: 'all', label: '전체 콘텐츠' },
+                  { id: 'home', label: '홈 & 리빙' },
+                  { id: 'daily', label: '일상 · 브이로그' },
+                  { id: 'kids', label: '키즈 · 패밀리' },
+                  { id: 'cafe_travel', label: '공간 · 감성' },
+                ].map((cat) => (
+                  <button
+                    key={cat.id}
+                    onClick={() => setActiveCategory(cat.id as UniversalCategory)}
+                    className={`inline-flex items-center justify-center px-3 py-1.5 rounded-lg text-xs transition-all leading-none cursor-pointer ${
+                      activeCategory === cat.id
+                        ? 'bg-white text-[#37352F] shadow-xs font-semibold'
+                        : 'text-[#787774] hover:text-[#37352F] hover:bg-white/60 font-medium'
+                    }`}
+                  >
+                    <span>{cat.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* Desktop Navigation Tabs (sm 이상 화면 - 노션 스타일) */}
             <div className="hidden sm:flex items-center gap-1 bg-[#F1F1EF] p-1 rounded-xl border border-[#E3E2DE] text-xs shrink-0">
+              <button
+                onClick={() => setCurrentTab('sajufact')}
+                className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all leading-none whitespace-nowrap cursor-pointer ${
+                  currentTab === 'sajufact'
+                    ? 'bg-gradient-to-r from-[#231942] to-[#312e81] text-amber-200 shadow-xs font-bold'
+                    : 'text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100/80 font-semibold border border-indigo-200/70'
+                }`}
+              >
+                <MoonStar className="w-3.5 h-3.5 shrink-0" />
+                <span className="leading-none">사주카드 스튜디오</span>
+                <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-amber-400/20 text-amber-300 font-extrabold leading-none">
+                  MAIN
+                </span>
+              </button>
+
               <button
                 onClick={() => setCurrentTab('templates')}
                 className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg transition-all leading-none whitespace-nowrap cursor-pointer ${
@@ -94,7 +111,7 @@ export const HomeKidsHeader: React.FC<StudioHeaderProps> = ({
                 }`}
               >
                 <LayoutGrid className="w-3.5 h-3.5 text-[#787774] shrink-0" />
-                <span className="leading-none">홈</span>
+                <span className="leading-none">일반 템플릿</span>
               </button>
 
               <button
@@ -107,18 +124,6 @@ export const HomeKidsHeader: React.FC<StudioHeaderProps> = ({
               >
                 <Wand2 className="w-3.5 h-3.5 shrink-0" />
                 <span className="leading-none">스튜디오</span>
-              </button>
-
-              <button
-                onClick={() => setCurrentTab('sajufact')}
-                className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg transition-all leading-none whitespace-nowrap cursor-pointer ${
-                  currentTab === 'sajufact'
-                    ? 'bg-gradient-to-r from-[#231942] to-[#312e81] text-amber-200 shadow-xs font-bold'
-                    : 'text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100/80 font-semibold border border-indigo-200/70'
-                }`}
-              >
-                <MoonStar className="w-3.5 h-3.5 shrink-0" />
-                <span className="leading-none">사주팩트 60초</span>
               </button>
 
               {onOpenCapCut && (
@@ -183,13 +188,24 @@ export const HomeKidsHeader: React.FC<StudioHeaderProps> = ({
       {/* 📱 Mobile Fixed Bottom Navigation Bar (모바일 전용 하단 탭바 - 노션 미니멀 스타일) */}
       <nav className="sm:hidden fixed bottom-0 left-0 right-0 z-50 bg-[#FBFBFA]/95 backdrop-blur-md border-t border-[#EDEDEB] px-2 py-1.5 flex items-center justify-around safe-area-pb">
         <button
+          onClick={() => setCurrentTab('sajufact')}
+          className={`flex flex-col items-center justify-center py-1 px-2.5 rounded-lg transition-all ${
+            currentTab === 'sajufact' ? 'text-indigo-700 font-bold' : 'text-indigo-500/80 font-medium hover:text-indigo-700'
+          }`}
+        >
+          <MoonStar className="w-4 h-4 shrink-0 mb-0.5" />
+          <span className="text-[10px] leading-none">사주카드</span>
+          {currentTab === 'sajufact' && <span className="w-1 h-1 rounded-full bg-indigo-700 mt-0.5" />}
+        </button>
+
+        <button
           onClick={() => setCurrentTab('templates')}
           className={`flex flex-col items-center justify-center py-1 px-2.5 rounded-lg transition-all ${
             currentTab === 'templates' ? 'text-[#23272A] font-bold' : 'text-[#9B9A97] font-medium hover:text-[#37352F]'
           }`}
         >
           <LayoutGrid className="w-4 h-4 shrink-0 mb-0.5" />
-          <span className="text-[10px] leading-none">홈</span>
+          <span className="text-[10px] leading-none">템플릿</span>
           {currentTab === 'templates' && <span className="w-1 h-1 rounded-full bg-[#23272A] mt-0.5" />}
         </button>
 
@@ -202,17 +218,6 @@ export const HomeKidsHeader: React.FC<StudioHeaderProps> = ({
           <Wand2 className="w-4 h-4 shrink-0 mb-0.5" />
           <span className="text-[10px] leading-none">스튜디오</span>
           {currentTab === 'studio' && <span className="w-1 h-1 rounded-full bg-[#23272A] mt-0.5" />}
-        </button>
-
-        <button
-          onClick={() => setCurrentTab('sajufact')}
-          className={`flex flex-col items-center justify-center py-1 px-2.5 rounded-lg transition-all ${
-            currentTab === 'sajufact' ? 'text-indigo-700 font-bold' : 'text-indigo-500/80 font-medium hover:text-indigo-700'
-          }`}
-        >
-          <MoonStar className="w-4 h-4 shrink-0 mb-0.5" />
-          <span className="text-[10px] leading-none">사주팩트</span>
-          {currentTab === 'sajufact' && <span className="w-1 h-1 rounded-full bg-indigo-700 mt-0.5" />}
         </button>
 
         {onOpenCapCut && (

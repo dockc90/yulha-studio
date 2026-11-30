@@ -187,15 +187,15 @@ export const HomeKidsTemplatesView: React.FC<TemplatesViewProps> = ({
                 </span>
               </div>
               <h3 className="text-base sm:text-lg font-extrabold text-white group-hover:text-amber-200 transition-colors">
-                행운카드 · 사주카드 60초 설명 동영상 만들기
+                사주카드 60초 동영상 & 고클릭률 썸네일 제작하기
               </h3>
               <p className="text-xs text-indigo-100/80 leading-relaxed break-keep">
-                사주팩트 카드 이미지와 사주 사이트 캡쳐를 올리면(Ctrl+V 지원), 릴스·쇼츠에서 가장 트렌디한 60초 대본으로 각색하고 AI 성우·자막 영상까지 한 번에 완성합니다.
+                사주팩트 카드 이미지와 사주 사이트 캡쳐를 올리면(Ctrl+V 지원), 60초 릴스·쇼츠 대본과 AI 성우 영상은 물론 고클릭률 썸네일까지 한 번에 완성합니다.
               </p>
             </div>
 
             <div className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-400 group-hover:bg-amber-300 text-[#17132b] text-xs font-extrabold shrink-0 shadow-sm transition">
-              <span>사주팩트 60초 스튜디오</span>
+              <span>사주카드 스튜디오로 이동</span>
               <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
             </div>
           </div>

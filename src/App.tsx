@@ -6,6 +6,7 @@
 import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { HomeKidsHeader, StudioTab } from './components/HomeKidsHeader';
 import { HomeKidsTemplatesView } from './components/HomeKidsTemplatesView';
+import { SajuFactStudio } from './components/SajuFactStudio';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { UniversalCategory, HomeKidsProject, QuickTemplate, CanvasAspectRatio, MediaScene } from './types/homeAndKids';
 import { SAMPLE_HOME_KIDS_PROJECTS } from './data/homeKidsTemplates';
@@ -20,9 +21,6 @@ const PlatformPublishHub = lazy(() =>
 );
 const HomeKidsSavedView = lazy(() =>
   import('./components/HomeKidsSavedView').then((m) => ({ default: m.HomeKidsSavedView }))
-);
-const SajuFactStudio = lazy(() =>
-  import('./components/SajuFactStudio').then((m) => ({ default: m.SajuFactStudio }))
 );
 
 const ViewLoadingFallback = () => (
@@ -67,7 +65,7 @@ const createEmptyProject = (title = '새 프로젝트', category: UniversalCateg
 });
 
 export default function App() {
-  const [currentTab, setCurrentTab] = useState<StudioTab>('templates');
+  const [currentTab, setCurrentTab] = useState<StudioTab>('sajufact');
   const [activeCategory, setActiveCategory] = useState<UniversalCategory>('all');
   const [currentProject, setCurrentProject] = useState<HomeKidsProject>(() => createEmptyProject());
   const [initialOpenCapCut, setInitialOpenCapCut] = useState(false);
@@ -76,7 +74,7 @@ export default function App() {
   useEffect(() => {
     // Initialize base history state
     if (!window.history.state || !window.history.state.tab) {
-      window.history.replaceState({ tab: 'templates' }, '');
+      window.history.replaceState({ tab: 'sajufact' }, '');
     }
 
     const handlePopState = (event: PopStateEvent) => {
@@ -85,7 +83,7 @@ export default function App() {
         setCurrentTab(state.tab);
         setInitialOpenCapCut(false);
       } else {
-        setCurrentTab('templates');
+        setCurrentTab('sajufact');
         setInitialOpenCapCut(false);
       }
     };
@@ -106,7 +104,7 @@ export default function App() {
   };
 
   const handleGoBack = () => {
-    if (currentTab !== 'templates') {
+    if (currentTab !== 'sajufact') {
       window.history.back();
     }
   };
@@ -367,7 +365,7 @@ export default function App() {
   };
 
   return (
-    <ErrorBoundary onReset={() => { setCurrentTab('templates'); setInitialOpenCapCut(false); }}>
+    <ErrorBoundary onReset={() => { setCurrentTab('sajufact'); setInitialOpenCapCut(false); }}>
       <div className="min-h-screen bg-[#FBFBFA] text-[#37352F] flex flex-col font-sans antialiased selection:bg-[#EAE9E5] selection:text-[#23272A]">
         {/* Main Header (All-in-One Studio) */}
         <HomeKidsHeader
@@ -383,6 +381,29 @@ export default function App() {
 
         {/* Main Views */}
         <main className="flex-1 pb-24 sm:pb-16 w-full max-w-full overflow-x-hidden">
+          {currentTab === 'sajufact' && (
+            <SajuFactStudio
+              onSaveHomeKidsProject={(proj) => {
+                setCurrentProject(proj);
+                setSavedProjects((prev) => {
+                  const existingIdx = prev.findIndex((p) => p.id === proj.id);
+                  const updated =
+                    existingIdx >= 0
+                      ? prev.map((p, idx) => (idx === existingIdx ? proj : p))
+                      : [proj, ...prev];
+                  safeSaveToStorage(updated);
+                  return updated;
+                });
+                showToast('사주팩트 프로젝트가 보관함에 저장되었습니다 ✨');
+              }}
+              onSendToPublishHub={(proj) => {
+                setCurrentProject(proj);
+                navigateToTab('publish');
+                showToast('SNS 발행 허브로 사주팩트 패키지를 전달했습니다 🚀');
+              }}
+            />
+          )}
+
           {currentTab === 'templates' && (
             <HomeKidsTemplatesView
               activeCategory={activeCategory}
@@ -412,30 +433,6 @@ export default function App() {
                 onBack={() => handleGoBack()}
                 onClose={() => handleGoBack()}
                 initialOpenCapCut={initialOpenCapCut}
-              />
-            )}
-
-            {currentTab === 'sajufact' && (
-              <SajuFactStudio
-                onSaveHomeKidsProject={(proj) => {
-                  setCurrentProject(proj);
-                  setSavedProjects((prev) => {
-                    const existingIdx = prev.findIndex((p) => p.id === proj.id);
-                    const updated =
-                      existingIdx >= 0
-                        ? prev.map((p, idx) => (idx === existingIdx ? proj : p))
-                        : [proj, ...prev];
-                    safeSaveToStorage(updated);
-                    return updated;
-                  });
-                  showToast('사주팩트 프로젝트가 보관함에 저장되었습니다 ✨');
-                }}
-                onSendToPublishHub={(proj) => {
-                  setCurrentProject(proj);
-                  navigateToTab('publish');
-                  showToast('SNS 발행 허브로 사주팩트 패키지를 전달했습니다 🚀');
-                }}
-                onBack={() => handleGoBack()}
               />
             )}
 
@@ -484,7 +481,7 @@ export default function App() {
               <span className="text-[#787774]">All-in-One Media Creator Studio</span>
             </div>
             <p className="text-[11px] text-[#9B9A97]">
-              인스타그램, 오늘의집, 유튜브를 위한 심플하고 강력한 미디어 에디터
+              사주카드 60초 릴스·쇼츠 동영상 & 썸네일 제작, 인스타그램 · 유튜브 원스톱 크리에이터 스튜디오
             </p>
           </div>
         </footer>
