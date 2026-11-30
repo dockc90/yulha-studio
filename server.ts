@@ -1,11 +1,20 @@
 import os from 'os';
 import fs from 'fs';
+import dns from 'dns';
+import net from 'net';
 import express from 'express';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
 import { createClient } from '@supabase/supabase-js';
+
+if (typeof dns.setDefaultResultOrder === 'function') {
+  dns.setDefaultResultOrder('ipv4first');
+}
+if (typeof net.setDefaultAutoSelectFamily === 'function') {
+  net.setDefaultAutoSelectFamily(false);
+}
 
 dotenv.config();
 
@@ -15,7 +24,7 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-app.use(express.json());
+app.use(express.json({ limit: '30mb' }));
 
 // Initialize Supabase Admin client
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '';
@@ -46,6 +55,22 @@ const ai = new GoogleGenAI({
     },
   },
 });
+
+function getGeminiClient(req?: express.Request): GoogleGenAI | null {
+  const headerKey = (req?.headers['x-gemini-api-key'] as string | undefined)?.trim();
+  const envKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = headerKey || envKey;
+  if (!apiKey) return null;
+  if (apiKey === envKey) return ai;
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
 
 async function callGeminiWithRetry(fn: () => Promise<any>, retries = 2, delayMs = 1500): Promise<any> {
   try {
@@ -1092,11 +1117,610 @@ function resolveVoiceId(rawId: string | null | undefined): string {
   return VOICE_ALIAS_MAP[rawId] || rawId;
 }
 
+// Cached ElevenLabs subscription status (60s TTL per key suffix)
+const elevenStatusCache = new Map<string, { expiresAt: number; payload: any }>();
+
+// Endpoint: Check ElevenLabs API & Gemini Vision connectivity/quota
+app.get('/api/tts/status', async (req, res) => {
+  try {
+    const elevenApiKey = (process.env.ELEVENLABS_API_KEY || (req.headers['xi-api-key'] as string) || '').trim();
+    const geminiConnected = Boolean(getGeminiClient(req));
+
+    if (!elevenApiKey) {
+      return res.json({
+        connected: false,
+        defaultModel: 'eleven_v4',
+        geminiConnected,
+        error: 'ELEVENLABS_API_KEY가 설정되지 않았습니다.',
+      });
+    }
+
+    const cacheKey = elevenApiKey.slice(-10);
+    const cached = elevenStatusCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return res.json({
+        ...cached.payload,
+        geminiConnected,
+      });
+    }
+
+    const subRes = await fetch('https://api.elevenlabs.io/v1/user/subscription', {
+      headers: {
+        'xi-api-key': elevenApiKey,
+      },
+    });
+
+    if (!subRes.ok) {
+      const errText = await subRes.text().catch(() => '');
+      return res.json({
+        connected: false,
+        defaultModel: 'eleven_v4',
+        geminiConnected,
+        error: `ElevenLabs 연결 오류 (${subRes.status}): ${errText.slice(0, 120)}`,
+      });
+    }
+
+    const subData: any = await subRes.json();
+    const charCount = Number(subData.character_count ?? 0);
+    const charLimit = Number(subData.character_limit ?? 0);
+    const payload = {
+      connected: true,
+      tier: subData.tier || 'starter',
+      characterCount: charCount,
+      characterLimit: charLimit,
+      remainingChars: Math.max(0, charLimit - charCount),
+      defaultModel: 'eleven_v4',
+    };
+
+    elevenStatusCache.set(cacheKey, {
+      expiresAt: Date.now() + 60_000,
+      payload,
+    });
+
+    return res.json({
+      ...payload,
+      geminiConnected,
+    });
+  } catch (err: any) {
+    return res.json({
+      connected: false,
+      defaultModel: 'eleven_v4',
+      geminiConnected: Boolean(getGeminiClient(req)),
+      error: err.message || '상태 확인 실패',
+    });
+  }
+});
+
+// Helper: Parse base64 image data URL for Gemini multimodal inlineData
+function parseDataUrl(str: string): { mimeType: string; data: string } | null {
+  if (!str || typeof str !== 'string') return null;
+  const match = str.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (!match) return null;
+  const mimeType = match[1];
+  const data = match[2];
+  if (!data || data.length < 32) return null;
+  return { mimeType, data };
+}
+
+function buildSajuFallbackScript(params: {
+  cardType: string;
+  trendyStyle: string;
+  targetDuration: 45 | 60;
+  cardTitleHint: string;
+  extraText: string;
+  cardCount: number;
+  fallbackReason?: string;
+}) {
+  const { cardType, trendyStyle, targetDuration, cardTitleHint, extraText, cardCount, fallbackReason } = params;
+  const cardTypeNames: Record<string, string> = {
+    lucky_card: '행운카드',
+    saju_card: '사주카드',
+    oheng_card: '오행 밸런스 카드',
+    daily_fortune: '오늘의 운세 카드',
+  };
+  const cardLabel = cardTypeNames[cardType] || '행운카드';
+  const subject = cardTitleHint.trim() || `사주팩트 ${cardLabel}`;
+  const snippet = extraText.trim().replace(/\s+/g, ' ').slice(0, 75);
+  const safeCardCount = Math.max(1, cardCount);
+
+  const styleHookMap: Record<string, string> = {
+    mz_viral: `솔직히 이거 스킵하면 손해입니다. 지금 뜬 ${subject}, 딱 60초만 집중하세요!`,
+    mystic_tarot: `우연처럼 이 영상이 떴다면 주목하세요. 오늘 당신에게 도착한 ${subject}의 비밀입니다.`,
+    fact_punch: `팩폭 먼저 갑니다. ${subject} 뜬 분들, 요즘 왜 유독 마음이 급했는지 다 보입니다.`,
+    warm_healing: `요즘 유독 지치셨죠? 지금 화면에 뜬 ${subject}가 당신 흐름을 바꿀 신호입니다.`,
+    money_career: `재물과 기회 타이밍 보고 계셨다면 멈추세요. 이번 ${subject}, 돈 흐름이 확실히 다릅니다.`,
+  };
+
+  const hookLine = styleHookMap[trendyStyle] || styleHookMap.mz_viral;
+
+  const fullTenScenes = [
+    {
+      sceneNumber: 1,
+      sectionLabel: '3초 도파민 후킹',
+      timeRange: '00:00 - 00:05',
+      narration: hookLine,
+      onScreenCaption: '지금 이 카드가 떴다면 멈추세요',
+      visualGuide: '카드 전체 풀샷에서 중앙 핵심 문구로 빠른 줌인',
+      motionEffect: 'zoom_in',
+      cardIndex: 0,
+    },
+    {
+      sceneNumber: 2,
+      sectionLabel: '핵심 기질 공감',
+      timeRange: '00:05 - 00:11',
+      narration: snippet
+        ? `사주팩트 분석 내용을 보면 "${snippet}" 이 흐름이 핵심인데요, 겉은 담담해도 속으로 계산이 정말 빠른 타입입니다.`
+        : `겉으로는 아무렇지 않은 척 웃고 있지만, 속으로는 누구보다 완벽을 기하려고 밤새 고민하는 게 바로 이 카드의 핵심 기질이에요.`,
+      onScreenCaption: '겉은 담담, 속은 치열한 반전 기질',
+      visualGuide: '카드 상단 타이틀 및 일주 포인트 포커스',
+      motionEffect: 'pan_down',
+      cardIndex: 0,
+    },
+    {
+      sceneNumber: 3,
+      sectionLabel: '최근 막힘 포인트',
+      timeRange: '00:11 - 00:17',
+      narration: `문제는 그동안 내가 손해 보면서까지 남 눈치를 맞추느라 정작 내 실속을 못 챙겼다는 거예요. 이제 그 패턴 끊을 때가 왔습니다.`,
+      onScreenCaption: '이제 남 눈치 말고 내 실속 챙길 타이밍',
+      visualGuide: '사주 요약 캡쳐 영역 슬로우 줌아웃',
+      motionEffect: 'zoom_out',
+      cardIndex: safeCardCount > 1 ? 1 : 0,
+    },
+    {
+      sceneNumber: 4,
+      sectionLabel: '반전 포인트 1 · 재물운',
+      timeRange: '00:17 - 00:23',
+      narration: `첫 번째, 재물 흐름입니다. 큰돈이 한 번에 터지기보다 내가 아예 기대 안 했던 작은 제안이나 부수입에서 돈길이 먼저 열립니다.`,
+      onScreenCaption: '1. 뜻밖의 작은 제안에서 돈길 오픈',
+      visualGuide: '재물운 포인트 영역 좌우 팬 이동',
+      motionEffect: 'pan_right',
+      cardIndex: 0,
+    },
+    {
+      sceneNumber: 5,
+      sectionLabel: '반전 포인트 2 · 대인/귀인운',
+      timeRange: '00:23 - 00:29',
+      narration: `두 번째, 귀인 타이밍이에요. 오랜만에 먼저 연락 오는 사람이나 우연히 스친 대화 속에 다음 단계로 가는 열쇠가 숨어 있습니다.`,
+      onScreenCaption: '2. 먼저 오는 연락 절대 가볍게 넘기지 마세요',
+      visualGuide: '카드 중앙 상징 확대',
+      motionEffect: 'pan_left',
+      cardIndex: safeCardCount > 1 ? 1 : 0,
+    },
+    {
+      sceneNumber: 6,
+      sectionLabel: '반전 포인트 3 · 연애/매력',
+      timeRange: '00:29 - 00:35',
+      narration: `세 번째, 사람 복입니다. 억지로 맞춰주던 인연은 정리되고, 내 속도와 결이 딱 맞는 사람이 자연스럽게 옆에 남게 됩니다.`,
+      onScreenCaption: '3. 결이 맞는 진짜 인연만 남는 시기',
+      visualGuide: '부드러운 줌인 무빙',
+      motionEffect: 'zoom_in',
+      cardIndex: 0,
+    },
+    {
+      sceneNumber: 7,
+      sectionLabel: '행운카드 상징 해석',
+      timeRange: '00:35 - 00:41',
+      narration: `이번 ${subject}이 강조하는 키워드는 딱 하나, '가벼운 시작'입니다. 완벽하게 준비될 때까지 미루지 말고 오늘 바로 한 걸음만 내디뎌 보세요.`,
+      onScreenCaption: '핵심 키워드: 완벽보다 가벼운 첫 시작',
+      visualGuide: '행운카드 하단 개운 가이드 하이라이트',
+      motionEffect: 'pan_down',
+      cardIndex: 0,
+    },
+    {
+      sceneNumber: 8,
+      sectionLabel: '오늘 당장 개운 액션',
+      timeRange: '00:41 - 00:48',
+      narration: `오늘의 개운 액션도 간단합니다. 골드나 따뜻한 옐로우 포인트를 하나 챙기고, 오후 두 시에서 다섯 시 사이에 미뤄둔 연락을 먼저 보내보세요.`,
+      onScreenCaption: '개운 액션: 골드 포인트 & 오후 2~5시 연락',
+      visualGuide: '행운 컬러·아이템 포인트 줌아웃',
+      motionEffect: 'zoom_out',
+      cardIndex: 0,
+    },
+    {
+      sceneNumber: 9,
+      sectionLabel: '주의할 점 한 가지',
+      timeRange: '00:48 - 00:54',
+      narration: `단 하나, 밤늦게 감정적으로 내리는 충동 지출과 섣부른 카톡 답장만 하루만 참으세요. 그것만 지켜도 이번 주 운이 완전히 내 편이 됩니다.`,
+      onScreenCaption: '주의: 밤늦은 충동 소비 · 감정적 답장 금지',
+      visualGuide: '카드 전체 구도로 안정적 팬',
+      motionEffect: 'pan_left',
+      cardIndex: 0,
+    },
+    {
+      sceneNumber: 10,
+      sectionLabel: '저장 · 댓글 폭발 CTA',
+      timeRange: '00:54 - 01:00',
+      narration: `이 카드가 떴다면 이미 좋은 기운이 시작된 겁니다. 부적처럼 저장해두고 댓글에 '행운 받기' 남겨보세요. 내 카드 확인은 프로필 사주팩트에서 할 수 있어요!`,
+      onScreenCaption: '저장 = 행운 부적 | 댓글에 "행운 받기" ✨',
+      visualGuide: '행운카드 풀샷 + @sajufact 워터마크 강조',
+      motionEffect: 'zoom_in',
+      cardIndex: 0,
+    },
+  ];
+
+  const scenes = targetDuration === 45 ? fullTenScenes.slice(0, 8).map((s, idx) => (idx === 7 ? { ...fullTenScenes[9], sceneNumber: 8, timeRange: '00:39 - 00:45' } : s)) : fullTenScenes;
+
+  return {
+    title: `${subject} 60초 핵심 풀이`,
+    cardHeadline: `🔮 사주팩트 | ${subject}`,
+    extractedSaju: {
+      coreType: subject,
+      keywords: ['재물상승', '귀인등장', '결단타이밍', '충동주의'],
+      luckyColor: '로얄 골드 · 딥 바이올렛',
+      luckyItem: '골드 포인트 소품 · 따뜻한 아메리카노',
+      luckyNumber: '3, 7',
+      fortuneScores: { wealth: 91, love: 84, career: 88, health: 80 },
+      summary: snippet || `${subject}의 핵심 에너지와 오늘 바로 써먹을 수 있는 개운 타이밍을 60초로 압축했습니다.`,
+    },
+    hooks: [
+      { type: 'question' as const, label: '질문·호기심형', text: hookLine },
+      { type: 'provocative' as const, label: '직설 팩폭형', text: `솔직히 ${subject} 뜬 분들, 요즘 남 챙기느라 본인 복만 놓치고 있던 거 아시죠?` },
+      { type: 'emotional' as const, label: '감성 부적형', text: `오늘 우연히 이 카드가 보였다면, 꽉 막혀있던 흐름이 드디어 풀릴 신호입니다.` },
+    ],
+    scenes,
+    ctaSuggestions: [
+      '부적처럼 저장해두고 댓글에 "행운 받기" 남기면 기운이 두 배로 붙습니다!',
+      '유독 찔렸던 번호가 몇 번이었나요? 댓글로 남기고 친구에게도 DM 공유해보세요.',
+      '내 사주에 딱 맞는 행운카드는 프로필 링크 @sajufact 에서 10초 만에 뽑을 수 있어요!',
+      '오늘 오후 2~5시 미뤘던 일 딱 하나만 실행하고 후기 댓글로 알려주세요 ✨',
+    ],
+    snsMetadata: {
+      reelsCaption: `지금 화면에 뜬 ${subject}, 그냥 넘기지 마세요 ✨\n\n요즘 유독 마음이 바쁘고 결정할 게 많았다면 이 카드의 3가지 신호만 기억하시면 됩니다.\n\n1️⃣ 뜻밖의 작은 제안에서 돈길 오픈\n2️⃣ 먼저 연락 오는 인연 속에 귀인 힌트\n3️⃣ 밤늦은 충동 지출·감정적 답장만 하루 피하기\n\n이 영상 저장해두시면 이번 주 행운 부적처럼 힘이 되어줄 거예요 🍀\n내 사주 기반 행운카드는 프로필 @sajufact 에서 확인해보세요!`,
+      reelsHook: '💬 저장해두고 댓글에 "행운 받기" 남기면 오늘의 기운이 딱 붙습니다 ✨',
+      reelsHashtags: ['#사주팩트', '#sajufact', '#행운카드', '#사주카드', '#오늘의운세', '#사주풀이', '#2026운세', '#개운법', '#릴스추천', '#인스타릴스'],
+      shortsTitleCandidates: [
+        `지금 이 ${cardLabel}가 떴다면 무조건 끝까지 보세요 (사주팩트 60초 풀이)`,
+        `${subject} | 요즘 막혔던 운이 뚫리는 3가지 신호 #Shorts`,
+        `저장해두면 진짜 신기하게 풀리는 사주팩트 ${cardLabel} 해석`,
+      ],
+      shortsDescription: `Project sajufact에서 추출한 ${subject} 60초 핵심 해설입니다.\n\n📌 오늘의 행운 컬러: 로얄 골드\n📌 개운 포인트: 오후 2~5시 중요 연락 처리\n\n더 자세한 내 사주카드 & 행운카드는 사주팩트에서 확인해보세요!`,
+      pinnedComment: `📌 [고정] 오늘 풀이 중 가장 소름 돋았던 포인트는 몇 번이었나요? 댓글로 "행운 받기" 또는 번호를 남겨주세요! 🍀`,
+      shortsTags: ['사주팩트', 'sajufact', '행운카드', '사주카드', '오늘의운세', '쇼츠', '운세풀이'],
+    },
+    fullScript: scenes.map((s) => s.narration).join('\n'),
+    source: 'smart_fallback' as const,
+    fallbackReason,
+  };
+}
+
+const SAJU_GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+
+async function callSajuGeminiWithFallback(
+  geminiClient: GoogleGenAI,
+  contents: any,
+  config: any,
+  timeoutMs = 25000
+): Promise<{ response: any; modelUsed: string }> {
+  let lastErr: any = null;
+  for (const model of SAJU_GEMINI_MODELS) {
+    try {
+      const response = await Promise.race([
+        geminiClient.models.generateContent({ model, contents, config }),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error(`${model} timeout after ${timeoutMs}ms`)), timeoutMs)
+        ),
+      ]);
+      return { response, modelUsed: model };
+    } catch (err: any) {
+      lastErr = err;
+      console.warn(`SajuFact Gemini model ${model} failed, trying next:`, err?.message || err);
+    }
+  }
+  throw lastErr || new Error('All Gemini models failed');
+}
+
+// Endpoint: Analyze SajuFact screenshots + card images and generate 60s trendy Reels/Shorts script
+app.post('/api/gemini/sajufact-script', async (req, res) => {
+  try {
+    const {
+      cardType = 'lucky_card',
+      trendyStyle = 'mz_viral',
+      targetDuration = 60,
+      cardTitleHint = '',
+      extraText = '',
+      captureImages = [],
+      cardImages = [],
+      refreshCounter = 0,
+    } = req.body || {};
+
+    const safeDuration: 45 | 60 = Number(targetDuration) === 45 ? 45 : 60;
+    const geminiClient = getGeminiClient(req);
+
+    if (!geminiClient) {
+      return res.json(
+        buildSajuFallbackScript({
+          cardType,
+          trendyStyle,
+          targetDuration: safeDuration,
+          cardTitleHint,
+          extraText,
+          cardCount: Array.isArray(cardImages) ? cardImages.length : 0,
+          fallbackReason: 'GEMINI_API_KEY가 미설정 상태여서 트렌디 스마트 템플릿으로 생성되었습니다.',
+        })
+      );
+    }
+
+    const styleGuides: Record<string, string> = {
+      mz_viral: 'MZ 릴스 도파민형: 1초 만에 스크롤을 멈추게 하는 직관적 후킹, 빠르고 리드미컬한 구어체(~거든요, ~일 거예요, 진짜 놀라운 건), 현실 공감 밈 포인트와 저장/DM 유도 강조.',
+      mystic_tarot: '몽환 미스틱·신비형: 심야 타로·사주 채널 감성. 나직하고 몰입감 있는 어조, 운명적 시그널 강조("우연처럼 이 카드가 보였다면"), 서정적이고 신비로운 단어 선택.',
+      fact_punch: '팩트폭행 사이다형: 사주팩트 특유의 돌직구 팩폭 어조. 뻔한 위로는 빼고 뜨끔할 만큼 정확한 성향 저격 후 속 시원한 개운 솔루션을 제시.',
+      warm_healing: '감성 위로·행운 부적형: 지친 일상에 건네는 따뜻한 위로와 "이 영상을 저장해두면 행운 부적이 된다"는 포근하고 긍정적인 에너지.',
+      money_career: '재물·대박운 집중형: 금전 흐름, 직장·이직운, 귀인 타이밍, 구체적인 시간대/행동 개운법 등 실용적 성과에 집중한 명쾌한 어조.',
+    };
+
+    const cardTypeLabels: Record<string, string> = {
+      lucky_card: '행운카드 (개운 아이템·컬러·타이밍·긍정 시그널)',
+      saju_card: '사주카드 (일주·성향·기질·대인관계·반전 매력)',
+      oheng_card: '오행·균형카드 (목·화·토·금·수 밸런스 및 보완 루틴)',
+      daily_fortune: '오늘/이달의 운세 카드 (금전·연애·직장·주의점)',
+    };
+
+    const sceneCount = safeDuration === 45 ? 8 : 10;
+    const charMin = safeDuration === 45 ? 310 : 420;
+    const charMax = safeDuration === 45 ? 360 : 480;
+    const maxCardIndex = Math.max(0, (Array.isArray(cardImages) ? cardImages.length : 1) - 1);
+
+    const promptText = `당신은 인스타그램 릴스 & 유튜브 쇼츠에서 조회수 100만 이상을 터뜨리는 '사주팩트(Project sajufact)' 전담 숏폼 크리에이티브 디렉터입니다.
+
+[입력 정보]
+- 카드 종류: ${cardTypeLabels[cardType] || cardTypeLabels.lucky_card}
+- 각색 스타일: ${styleGuides[trendyStyle] || styleGuides.mz_viral}
+- 목표 영상 길이: 반드시 정확히 ${safeDuration}초 분량 (총 ${sceneCount}개 장면, 공백 제외 전체 나레이션 ${charMin}~${charMax}자)
+- 카드 제목/일주 힌트: ${cardTitleHint || '첨부된 이미지에서 자동 추출'}
+- 사용자가 입력한 사주 사이트 텍스트/메모: ${extraText || '첨부된 사주 사이트 캡쳐 이미지와 카드 이미지를 꼼꼼히 읽고 반영'}
+- 새로고침 버전: #${Number(refreshCounter) + 1} (이전과 겹치지 않는 신선한 후킹과 표현 사용)
+- 업로드된 카드 이미지 수: ${Array.isArray(cardImages) ? cardImages.length : 0}장 (cardIndex는 0 ~ ${maxCardIndex} 범위)
+
+[작업 지시]
+1. 첨부된 사주 사이트 캡쳐 이미지와 행운카드/사주카드 이미지 속 텍스트, 키워드, 점수, 오행/일주/개운 정보를 정확히 읽어내세요.
+2. 딱딱한 사주 용어나 한자 위주의 설명을 2026년 릴스·쇼츠 시청자가 1초 만에 몰입할 수 있는 생생한 구어체로 트렌디하게 각색하세요.
+3. 60초(또는 45초) 리듬 구성:
+   - 장면 1: 3초 도파민 후킹 (스크롤 정지 멘트)
+   - 장면 2~3: 사주 핵심 기질 팩폭/공감 ("맞아 내 얘기인데?")
+   - 장면 4~6: 재물·연애·귀인/기회 반전 포인트 3가지
+   - 장면 7~8: 행운카드/사주카드 상징 해석 & 오늘 바로 할 수 있는 개운 액션
+   - 장면 9: 주의할 점 & 반전 조언 (45초 모드에서는 8장면으로 압축)
+   - 마지막 장면: 저장(부적)·댓글("행운 받기")·DM 공유 & @sajufact 프로필 유도 CTA
+4. 각 장면의 onScreenCaption은 화면 하단/카드 위에 띄울 14자 내외의 짧은 임팩트 자막으로 작성하세요.
+5. 반드시 JSON 스키마에 맞춰 응답하세요.`;
+
+    const parts: any[] = [{ text: promptText }];
+
+    const capList = Array.isArray(captureImages) ? captureImages.slice(0, 6) : [];
+    for (const imgStr of capList) {
+      const parsed = parseDataUrl(imgStr);
+      if (parsed) {
+        parts.push({ inlineData: { mimeType: parsed.mimeType, data: parsed.data } });
+      }
+    }
+
+    const cardList = Array.isArray(cardImages) ? cardImages.slice(0, 4) : [];
+    for (const imgStr of cardList) {
+      const parsed = parseDataUrl(imgStr);
+      if (parsed) {
+        parts.push({ inlineData: { mimeType: parsed.mimeType, data: parsed.data } });
+      }
+    }
+
+    try {
+      const { response, modelUsed } = await callSajuGeminiWithFallback(
+        geminiClient,
+        parts,
+        {
+          responseMimeType: 'application/json',
+          temperature: 0.72,
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              title: { type: Type.STRING },
+              cardHeadline: { type: Type.STRING },
+              extractedSaju: {
+                type: Type.OBJECT,
+                properties: {
+                  coreType: { type: Type.STRING },
+                  keywords: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  luckyColor: { type: Type.STRING },
+                  luckyItem: { type: Type.STRING },
+                  luckyNumber: { type: Type.STRING },
+                  fortuneScores: {
+                    type: Type.OBJECT,
+                    properties: {
+                      wealth: { type: Type.INTEGER },
+                      love: { type: Type.INTEGER },
+                      career: { type: Type.INTEGER },
+                      health: { type: Type.INTEGER },
+                    },
+                    required: ['wealth', 'love', 'career', 'health'],
+                  },
+                  summary: { type: Type.STRING },
+                },
+                required: ['coreType', 'keywords', 'luckyColor', 'luckyItem', 'luckyNumber', 'fortuneScores', 'summary'],
+              },
+              hooks: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    type: { type: Type.STRING },
+                    label: { type: Type.STRING },
+                    text: { type: Type.STRING },
+                  },
+                  required: ['type', 'label', 'text'],
+                },
+              },
+              scenes: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    sceneNumber: { type: Type.INTEGER },
+                    sectionLabel: { type: Type.STRING },
+                    timeRange: { type: Type.STRING },
+                    narration: { type: Type.STRING },
+                    onScreenCaption: { type: Type.STRING },
+                    visualGuide: { type: Type.STRING },
+                    motionEffect: { type: Type.STRING },
+                    cardIndex: { type: Type.INTEGER },
+                  },
+                  required: ['sceneNumber', 'sectionLabel', 'timeRange', 'narration', 'onScreenCaption', 'visualGuide', 'motionEffect', 'cardIndex'],
+                },
+              },
+              ctaSuggestions: { type: Type.ARRAY, items: { type: Type.STRING } },
+              snsMetadata: {
+                type: Type.OBJECT,
+                properties: {
+                  reelsCaption: { type: Type.STRING },
+                  reelsHook: { type: Type.STRING },
+                  reelsHashtags: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  shortsTitleCandidates: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  shortsDescription: { type: Type.STRING },
+                  pinnedComment: { type: Type.STRING },
+                  shortsTags: { type: Type.ARRAY, items: { type: Type.STRING } },
+                },
+                required: [
+                  'reelsCaption',
+                  'reelsHook',
+                  'reelsHashtags',
+                  'shortsTitleCandidates',
+                  'shortsDescription',
+                  'pinnedComment',
+                  'shortsTags',
+                ],
+              },
+            },
+            required: ['title', 'cardHeadline', 'extractedSaju', 'hooks', 'scenes', 'ctaSuggestions', 'snsMetadata'],
+          },
+        },
+        25000
+      );
+
+      const parsed = JSON.parse(response.text || '{}');
+      const normalizedScenes = Array.isArray(parsed.scenes)
+        ? parsed.scenes.map((sc: any, idx: number) => ({
+            id: `saju-scene-${Date.now()}-${idx + 1}`,
+            sceneNumber: idx + 1,
+            sectionLabel: sc.sectionLabel || `장면 ${idx + 1}`,
+            timeRange: sc.timeRange || '',
+            narration: sc.narration || '',
+            onScreenCaption: sc.onScreenCaption || '',
+            visualGuide: sc.visualGuide || '',
+            motionEffect: ['zoom_in', 'zoom_out', 'pan_left', 'pan_right', 'pan_down', 'fade', 'static'].includes(sc.motionEffect)
+              ? sc.motionEffect
+              : 'zoom_in',
+            cardIndex: typeof sc.cardIndex === 'number' ? Math.max(0, Math.min(maxCardIndex, sc.cardIndex)) : 0,
+          }))
+        : [];
+
+      return res.json({
+        ...parsed,
+        scenes: normalizedScenes,
+        fullScript: normalizedScenes.map((s: any) => s.narration).join('\n'),
+        source: 'gemini_vision',
+        modelUsed,
+      });
+    } catch (apiErr: any) {
+      console.warn('Fallback triggered for sajufact-script:', apiErr.message);
+      return res.json(
+        buildSajuFallbackScript({
+          cardType,
+          trendyStyle,
+          targetDuration: safeDuration,
+          cardTitleHint,
+          extraText,
+          cardCount: cardList.length,
+          fallbackReason: `Gemini Vision 호출 실패(${apiErr.message})로 스마트 폴백 대본이 생성되었습니다.`,
+        })
+      );
+    }
+  } catch (err: any) {
+    console.error('Error in /api/gemini/sajufact-script:', err.message);
+    return res.status(500).json({ error: err.message || '사주팩트 대본 생성 실패' });
+  }
+});
+
+// Endpoint: AI 1-click refine a single SajuFact scene narration & caption
+app.post('/api/gemini/refine-saju-scene', async (req, res) => {
+  try {
+    const {
+      narration = '',
+      sectionLabel = '',
+      instruction = '더 트렌디하고 리듬감 있게 다듬어줘',
+      trendyStyle = 'mz_viral',
+      cardTitleHint = '',
+    } = req.body || {};
+
+    if (!narration.trim()) {
+      return res.status(400).json({ error: '수정할 나레이션이 없습니다.' });
+    }
+
+    const geminiClient = getGeminiClient(req);
+    if (!geminiClient) {
+      let refined = narration.trim();
+      if (instruction.includes('자극')) {
+        refined = `잠깐만요, 이거 그냥 넘기면 진짜 아깝습니다! ${refined}`;
+      } else if (instruction.includes('짧게')) {
+        refined = refined.split(/(?<=[.!?])\s+/).slice(0, 1).join(' ') || refined.slice(0, 38);
+      } else if (instruction.includes('공감')) {
+        refined = `${refined} 솔직히 요즘 딱 이런 기분 아니셨나요?`;
+      }
+      return res.json({
+        narration: refined,
+        onScreenCaption: refined.slice(0, 16),
+        source: 'smart_fallback',
+      });
+    }
+
+    const prompt = `당신은 릴스/쇼츠 대본 리라이팅 전문가입니다.
+구간: ${sectionLabel}
+스타일: ${trendyStyle}
+카드 힌트: ${cardTitleHint}
+기존 나레이션: "${narration}"
+수정 지시: "${instruction}"
+
+위 지시에 맞춰 릴스·쇼츠에서 바로 읽히는 구어체 나레이션(30~55자)과 짧은 화면 요약 자막(14자 내외)을 JSON으로 반환하세요.`;
+
+    try {
+      const { response, modelUsed } = await callSajuGeminiWithFallback(
+        geminiClient,
+        prompt,
+        {
+          responseMimeType: 'application/json',
+          temperature: 0.75,
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              narration: { type: Type.STRING },
+              onScreenCaption: { type: Type.STRING },
+            },
+            required: ['narration', 'onScreenCaption'],
+          },
+        },
+        15000
+      );
+      const parsed = JSON.parse(response.text || '{}');
+      return res.json({
+        narration: parsed.narration || narration,
+        onScreenCaption: parsed.onScreenCaption || narration.slice(0, 16),
+        source: 'gemini_vision',
+        modelUsed,
+      });
+    } catch {
+      return res.json({
+        narration,
+        onScreenCaption: narration.slice(0, 16),
+        source: 'smart_fallback',
+      });
+    }
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || '장면 리라이팅 실패' });
+  }
+});
+
 // Endpoint: ElevenLabs v4 High-Quality Korean TTS streamer for video rendering & voice preview
 app.all('/api/tts', async (req, res) => {
   try {
     const rawText = (req.method === 'POST' ? req.body?.text : req.query.text) || '';
-    const cleanText = (rawText as string).trim().slice(0, 1000);
+    const cleanText = (rawText as string).trim().slice(0, 2000);
     const rawVoiceId = (req.method === 'POST' ? (req.body?.voice_id || req.body?.reference_id) : (req.query.voice_id || req.query.reference_id)) as string;
     const voiceId = resolveVoiceId(rawVoiceId);
     const modelId = ((req.method === 'POST' ? req.body?.model_id : req.query.model_id) as string) || 'eleven_v4'; // 'eleven_v4' as default!
@@ -1135,6 +1759,15 @@ app.all('/api/tts', async (req, res) => {
         });
 
         if (elevenRes.ok) {
+          if (withTimestamps) {
+            const jsonData = await elevenRes.json();
+            res.set({
+              'Content-Type': 'application/json',
+              'Cache-Control': 'public, max-age=86400',
+              'X-TTS-Engine': `ElevenLabs-${modelId}-Timestamps`,
+            });
+            return res.json(jsonData);
+          }
           const arrayBuffer = await elevenRes.arrayBuffer();
           const buffer = Buffer.from(arrayBuffer);
           res.set({

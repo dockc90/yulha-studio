@@ -21,6 +21,9 @@ const PlatformPublishHub = lazy(() =>
 const HomeKidsSavedView = lazy(() =>
   import('./components/HomeKidsSavedView').then((m) => ({ default: m.HomeKidsSavedView }))
 );
+const SajuFactStudio = lazy(() =>
+  import('./components/SajuFactStudio').then((m) => ({ default: m.SajuFactStudio }))
+);
 
 const ViewLoadingFallback = () => (
   <div className="min-h-[50vh] flex flex-col items-center justify-center space-y-3 text-[#787774] animate-in fade-in">
@@ -394,6 +397,7 @@ export default function App() {
               onCreateNewProject={handleCreateNewProject}
               onStartWithMedia={handleStartWithMedia}
               onOpenCapCutDirectly={handleOpenCapCutDirectly}
+              onOpenSajuFact={() => navigateToTab('sajufact')}
             />
           )}
 
@@ -408,6 +412,30 @@ export default function App() {
                 onBack={() => handleGoBack()}
                 onClose={() => handleGoBack()}
                 initialOpenCapCut={initialOpenCapCut}
+              />
+            )}
+
+            {currentTab === 'sajufact' && (
+              <SajuFactStudio
+                onSaveHomeKidsProject={(proj) => {
+                  setCurrentProject(proj);
+                  setSavedProjects((prev) => {
+                    const existingIdx = prev.findIndex((p) => p.id === proj.id);
+                    const updated =
+                      existingIdx >= 0
+                        ? prev.map((p, idx) => (idx === existingIdx ? proj : p))
+                        : [proj, ...prev];
+                    safeSaveToStorage(updated);
+                    return updated;
+                  });
+                  showToast('사주팩트 프로젝트가 보관함에 저장되었습니다 ✨');
+                }}
+                onSendToPublishHub={(proj) => {
+                  setCurrentProject(proj);
+                  navigateToTab('publish');
+                  showToast('SNS 발행 허브로 사주팩트 패키지를 전달했습니다 🚀');
+                }}
+                onBack={() => handleGoBack()}
               />
             )}
 

@@ -6,10 +6,11 @@ import {
   LayoutGrid, 
   Wand2,
   Compass,
-  Scissors
+  Scissors,
+  MoonStar
 } from 'lucide-react';
 
-export type StudioTab = 'templates' | 'studio' | 'publish' | 'saved';
+export type StudioTab = 'templates' | 'studio' | 'sajufact' | 'publish' | 'saved';
 
 export type UniversalCategory = 'all' | 'home' | 'daily' | 'kids' | 'cafe_travel';
 
@@ -108,6 +109,18 @@ export const HomeKidsHeader: React.FC<StudioHeaderProps> = ({
                 <span className="leading-none">스튜디오</span>
               </button>
 
+              <button
+                onClick={() => setCurrentTab('sajufact')}
+                className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg transition-all leading-none whitespace-nowrap cursor-pointer ${
+                  currentTab === 'sajufact'
+                    ? 'bg-gradient-to-r from-[#231942] to-[#312e81] text-amber-200 shadow-xs font-bold'
+                    : 'text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100/80 font-semibold border border-indigo-200/70'
+                }`}
+              >
+                <MoonStar className="w-3.5 h-3.5 shrink-0" />
+                <span className="leading-none">사주팩트 60초</span>
+              </button>
+
               {onOpenCapCut && (
                 <button
                   type="button"
@@ -189,6 +202,17 @@ export const HomeKidsHeader: React.FC<StudioHeaderProps> = ({
           <Wand2 className="w-4 h-4 shrink-0 mb-0.5" />
           <span className="text-[10px] leading-none">스튜디오</span>
           {currentTab === 'studio' && <span className="w-1 h-1 rounded-full bg-[#23272A] mt-0.5" />}
+        </button>
+
+        <button
+          onClick={() => setCurrentTab('sajufact')}
+          className={`flex flex-col items-center justify-center py-1 px-2.5 rounded-lg transition-all ${
+            currentTab === 'sajufact' ? 'text-indigo-700 font-bold' : 'text-indigo-500/80 font-medium hover:text-indigo-700'
+          }`}
+        >
+          <MoonStar className="w-4 h-4 shrink-0 mb-0.5" />
+          <span className="text-[10px] leading-none">사주팩트</span>
+          {currentTab === 'sajufact' && <span className="w-1 h-1 rounded-full bg-indigo-700 mt-0.5" />}
         </button>
 
         {onOpenCapCut && (

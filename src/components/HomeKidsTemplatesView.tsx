@@ -40,6 +40,7 @@ interface TemplatesViewProps {
   onCreateNewProject: (category: UniversalCategory, options?: { aspectRatio?: CanvasAspectRatio; openCapCut?: boolean }) => void;
   onStartWithMedia?: (files: FileList | File[], options?: { aspectRatio?: CanvasAspectRatio; openCapCut?: boolean }) => void;
   onOpenCapCutDirectly?: () => void;
+  onOpenSajuFact?: () => void;
 }
 
 export const HomeKidsTemplatesView: React.FC<TemplatesViewProps> = ({
@@ -50,6 +51,7 @@ export const HomeKidsTemplatesView: React.FC<TemplatesViewProps> = ({
   onCreateNewProject,
   onStartWithMedia,
   onOpenCapCutDirectly,
+  onOpenSajuFact,
 }) => {
   const [isDragOver, setIsDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -167,6 +169,37 @@ export const HomeKidsTemplatesView: React.FC<TemplatesViewProps> = ({
             <span className="text-xs text-[#787774] font-medium bg-[#F1F1EF] px-2 py-0.5 rounded-full border border-[#E3E2DE]">바로가기</span>
           </h2>
         </div>
+
+        {/* Project 'sajufact' 60s Lucky/Saju Card Video Spotlight */}
+        {onOpenSajuFact && (
+          <div
+            onClick={onOpenSajuFact}
+            className="group relative overflow-hidden rounded-2xl p-5 sm:p-6 bg-gradient-to-r from-[#17132b] via-[#221a47] to-[#1e293b] text-white border border-indigo-400/30 hover:border-amber-300/60 shadow-sm hover:shadow-lg transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          >
+            <div className="space-y-1.5 max-w-2xl">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200 border border-amber-300/30 text-[10px] font-bold">
+                  <Sparkles className="w-3 h-3 text-amber-300" />
+                  PROJECT SAJUFACT 연동
+                </span>
+                <span className="text-[11px] font-medium text-indigo-200">
+                  ElevenLabs v4 AI 성우 · 60초 릴스/쇼츠 자동 제작
+                </span>
+              </div>
+              <h3 className="text-base sm:text-lg font-extrabold text-white group-hover:text-amber-200 transition-colors">
+                행운카드 · 사주카드 60초 설명 동영상 만들기
+              </h3>
+              <p className="text-xs text-indigo-100/80 leading-relaxed break-keep">
+                사주팩트 카드 이미지와 사주 사이트 캡쳐를 올리면(Ctrl+V 지원), 릴스·쇼츠에서 가장 트렌디한 60초 대본으로 각색하고 AI 성우·자막 영상까지 한 번에 완성합니다.
+              </p>
+            </div>
+
+            <div className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-400 group-hover:bg-amber-300 text-[#17132b] text-xs font-extrabold shrink-0 shadow-sm transition">
+              <span>사주팩트 60초 스튜디오</span>
+              <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 w-full">
           {/* Action 1: Dedicated Video Cut Editor */}
