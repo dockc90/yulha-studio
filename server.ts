@@ -7,7 +7,6 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
-import { createClient } from '@supabase/supabase-js';
 
 if (typeof dns.setDefaultResultOrder === 'function') {
   dns.setDefaultResultOrder('ipv4first');
@@ -31,24 +30,55 @@ const PORT = process.env.PORT || 3000;
 
 app.use(express.json({ limit: '30mb' }));
 
-// Initialize Supabase Admin client
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '';
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '';
-const supabase = (supabaseUrl && supabaseKey && !supabaseUrl.includes('placeholder')) 
-  ? createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } }) 
-  : null;
+// ==========================================
+// Cloudflare D1 HTTP API Client (yulha-studio-db)
+// ==========================================
+function isD1Configured(): boolean {
+  return Boolean(
+    process.env.CLOUDFLARE_ACCOUNT_ID?.trim() &&
+      process.env.CLOUDFLARE_D1_DATABASE_ID?.trim() &&
+      process.env.CLOUDFLARE_API_TOKEN?.trim()
+  );
+}
 
-function toValidUUID(id: string): string {
-  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-  if (uuidRegex.test(id)) return id;
+async function d1Query<T = Record<string, any>>(
+  sql: string,
+  params: unknown[] = []
+): Promise<T[]> {
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  const databaseId = process.env.CLOUDFLARE_D1_DATABASE_ID?.trim();
+  const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
 
-  let hash = 0;
-  for (let i = 0; i < id.length; i++) {
-    hash = (hash << 5) - hash + id.charCodeAt(i);
-    hash |= 0;
+  if (!accountId || !databaseId || !apiToken) {
+    throw new Error('Cloudflare D1 환경변수가 설정되지 않았습니다.');
   }
-  const hex = Math.abs(hash).toString(16).padStart(8, '0');
-  return `a1b2c3d4-e5f6-4a7b-8c9d-${hex.padEnd(12, '0').slice(0, 12)}`;
+
+  const controller = new AbortController();
+  const tid = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const res = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/d1/database/${databaseId}/query`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ sql, params }),
+        signal: controller.signal,
+      }
+    );
+
+    const data: any = await res.json();
+    if (!res.ok || !data?.success) {
+      throw new Error(`D1 query failed: ${JSON.stringify(data?.errors || res.status)}`);
+    }
+
+    const first = data?.result?.[0];
+    return Array.isArray(first?.results) ? (first.results as T[]) : [];
+  } finally {
+    clearTimeout(tid);
+  }
 }
 
 // Initialize GoogleGenAI server-side with telemetry header
@@ -1822,7 +1852,7 @@ app.all('/api/tts', async (req, res) => {
 });
 
 // ==========================================
-// Cloud Sync & Projects Endpoints (Server Store + Supabase)
+// Cloud Sync & Projects Endpoints (Server Store + Cloudflare D1)
 // ==========================================
 const serverProjectsStore = new Map<string, any>();
 const serverSyncCodes = new Map<string, { projects: any[]; expiresAt: number }>();
@@ -1857,11 +1887,55 @@ function persistServerDraft(draft: any) {
   } catch (e) {}
 }
 
+async function upsertProjectToD1(project: any, nowIso: string) {
+  if (!isD1Configured()) return;
+  await d1Query(
+    `INSERT INTO yulha_projects (id, figure_name, category, full_script, data, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       figure_name = excluded.figure_name,
+       category = excluded.category,
+       full_script = excluded.full_script,
+       data = excluded.data,
+       updated_at = excluded.updated_at`,
+    [
+      String(project.id),
+      String(project.figureName || 'Untitled'),
+      String(project.category || 'entertainment'),
+      String(project.fullScript || ''),
+      JSON.stringify(project),
+      String(project.createdAt || nowIso),
+      nowIso,
+    ]
+  );
+}
+
 app.get('/api/projects', async (req, res) => {
   try {
     const syncCode = req.query.sync_code as string;
     if (syncCode) {
       const codeKey = syncCode.replace(/[^0-9]/g, '');
+      if (isD1Configured()) {
+        try {
+          const rows = await d1Query<{ projects_json: string; expires_at: number }>(
+            'SELECT projects_json, expires_at FROM yulha_sync_codes WHERE code = ? LIMIT 1',
+            [codeKey]
+          );
+          if (rows.length > 0) {
+            const row = rows[0];
+            if (Date.now() > Number(row.expires_at)) {
+              await d1Query('DELETE FROM yulha_sync_codes WHERE code = ?', [codeKey]).catch(() => {});
+              serverSyncCodes.delete(codeKey);
+              return res.status(404).json({ error: '만료된 동기화 코드입니다.', projects: [] });
+            }
+            const parsedProjects = JSON.parse(row.projects_json || '[]');
+            return res.json({ success: true, projects: parsedProjects, source: 'cloudflare_d1' });
+          }
+        } catch (d1Err: any) {
+          console.warn('[D1 sync_code fetch fallback]:', d1Err?.message);
+        }
+      }
+
       const entry = serverSyncCodes.get(codeKey);
       if (entry) {
         if (Date.now() > entry.expiresAt) {
@@ -1874,6 +1948,20 @@ app.get('/api/projects', async (req, res) => {
     }
 
     if (req.query.type === 'draft') {
+      if (isD1Configured()) {
+        try {
+          const rows = await d1Query<{ data: string }>(
+            "SELECT data FROM yulha_drafts WHERE id = 'active' LIMIT 1"
+          );
+          if (rows.length > 0 && rows[0].data) {
+            const parsedDraft = JSON.parse(rows[0].data);
+            serverActiveDraft = parsedDraft;
+            return res.json({ success: true, draft: parsedDraft, source: 'cloudflare_d1' });
+          }
+        } catch (d1Err: any) {
+          console.warn('[D1 draft fetch fallback]:', d1Err?.message);
+        }
+      }
       return res.json({ success: true, draft: serverActiveDraft });
     }
 
@@ -1882,19 +1970,23 @@ app.get('/api/projects', async (req, res) => {
       projectMap.set(id, p);
     }
 
-    if (supabase) {
+    let usedD1 = false;
+    if (isD1Configured()) {
       try {
-        const { data: untoldData } = await supabase
-          .from('untold_projects')
-          .select('data')
-          .order('created_at', { ascending: false });
-
-        if (untoldData && untoldData.length > 0) {
-          untoldData.forEach((row: any) => {
-            if (row.data && row.data.id) projectMap.set(row.data.id, row.data);
-          });
+        const rows = await d1Query<{ data: string }>(
+          'SELECT data FROM yulha_projects ORDER BY updated_at DESC'
+        );
+        usedD1 = true;
+        for (const row of rows) {
+          if (!row?.data) continue;
+          try {
+            const parsed = JSON.parse(row.data);
+            if (parsed && parsed.id) projectMap.set(parsed.id, parsed);
+          } catch {}
         }
-      } catch (e) {}
+      } catch (d1Err: any) {
+        console.warn('[D1 projects fetch fallback]:', d1Err?.message);
+      }
     }
 
     const projects = Array.from(projectMap.values()).sort((a, b) => {
@@ -1903,7 +1995,7 @@ app.get('/api/projects', async (req, res) => {
       return timeB - timeA;
     });
 
-    return res.json({ projects, source: 'cloud_sync_ready' });
+    return res.json({ projects, source: usedD1 ? 'cloudflare_d1' : 'cloud_sync_ready' });
   } catch (err: any) {
     console.error('Error fetching projects:', err.message);
     return res.status(500).json({ error: err.message, projects: [] });
@@ -1919,32 +2011,81 @@ app.post('/api/projects', async (req, res) => {
 
     if (body.action === 'create_sync_code' && Array.isArray(body.projects)) {
       const rawCode = Math.floor(100000 + Math.random() * 900000).toString();
+      const nowIso = new Date().toISOString();
+      const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
       serverSyncCodes.set(rawCode, {
         projects: body.projects,
-        expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+        expiresAt,
       });
+
+      const enrichedList: any[] = [];
       for (const p of body.projects) {
         if (p && p.id) {
-          serverProjectsStore.set(p.id, { ...p, isSaved: true, updatedAt: p.updatedAt || new Date().toISOString() });
+          const item = { ...p, isSaved: true, createdAt: p.createdAt || nowIso, updatedAt: p.updatedAt || nowIso };
+          serverProjectsStore.set(p.id, item);
+          enrichedList.push(item);
         }
       }
       persistServerStore();
+
+      if (isD1Configured()) {
+        try {
+          await d1Query(
+            `INSERT INTO yulha_sync_codes (code, projects_json, expires_at, created_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(code) DO UPDATE SET
+               projects_json = excluded.projects_json,
+               expires_at = excluded.expires_at,
+               created_at = excluded.created_at`,
+            [rawCode, JSON.stringify(body.projects), expiresAt, nowIso]
+          );
+          for (const item of enrichedList) {
+            await upsertProjectToD1(item, nowIso);
+          }
+          await d1Query('DELETE FROM yulha_sync_codes WHERE expires_at < ?', [Date.now()]).catch(() => {});
+        } catch (d1Err: any) {
+          console.warn('[D1 sync_code save error]:', d1Err?.message);
+        }
+      }
+
       return res.json({
         success: true,
         syncCode: `${rawCode.slice(0, 3)}-${rawCode.slice(3)}`,
         rawCode,
         count: body.projects.length,
+        source: isD1Configured() ? 'cloudflare_d1' : 'server_memory',
       });
     }
 
     if (body.type === 'draft' && body.project) {
+      const nowIso = new Date().toISOString();
       const draft = {
         ...body.project,
-        autoSavedAt: new Date().toISOString(),
+        autoSavedAt: nowIso,
       };
       serverActiveDraft = draft;
       persistServerDraft(draft);
-      return res.json({ success: true, autoSavedAt: draft.autoSavedAt });
+
+      if (isD1Configured()) {
+        try {
+          await d1Query(
+            `INSERT INTO yulha_drafts (id, data, updated_at)
+             VALUES ('active', ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               data = excluded.data,
+               updated_at = excluded.updated_at`,
+            [JSON.stringify(draft), nowIso]
+          );
+        } catch (d1Err: any) {
+          console.warn('[D1 draft save error]:', d1Err?.message);
+        }
+      }
+
+      return res.json({
+        success: true,
+        autoSavedAt: draft.autoSavedAt,
+        source: isD1Configured() ? 'cloudflare_d1' : 'server_memory',
+      });
     }
 
     const project = body;
@@ -1965,23 +2106,22 @@ app.post('/api/projects', async (req, res) => {
     serverProjectsStore.set(projectId, enrichedProject);
     persistServerStore();
 
-    if (supabase) {
+    let persistedToD1 = false;
+    if (isD1Configured()) {
       try {
-        await supabase.from('untold_projects').upsert(
-          {
-            id: projectId,
-            figure_name: enrichedProject.figureName,
-            category: enrichedProject.category || 'entertainment',
-            full_script: enrichedProject.fullScript || '',
-            data: enrichedProject,
-            updated_at: nowIso,
-          },
-          { onConflict: 'id' }
-        );
-      } catch (e) {}
+        await upsertProjectToD1(enrichedProject, nowIso);
+        persistedToD1 = true;
+      } catch (d1Err: any) {
+        console.warn('[D1 project save error]:', d1Err?.message);
+      }
     }
 
-    return res.json({ success: true, savedId: projectId, savedAt: nowIso, source: 'server_cloud_sync' });
+    return res.json({
+      success: true,
+      savedId: projectId,
+      savedAt: nowIso,
+      source: persistedToD1 ? 'cloudflare_d1' : 'server_cloud_sync',
+    });
   } catch (err: any) {
     console.error('Error saving project:', err.message);
     return res.status(500).json({ error: err.message });
@@ -1998,15 +2138,21 @@ app.delete('/api/projects', async (req, res) => {
     serverProjectsStore.delete(id);
     persistServerStore();
 
-    if (supabase) {
+    let deletedFromD1 = false;
+    if (isD1Configured()) {
       try {
-        const uuidId = toValidUUID(id);
-        await supabase.from('untold_projects').delete().eq('id', id);
-        await supabase.from('shorts_projects').delete().eq('id', uuidId);
-      } catch (e) {}
+        await d1Query('DELETE FROM yulha_projects WHERE id = ?', [id]);
+        deletedFromD1 = true;
+      } catch (d1Err: any) {
+        console.warn('[D1 project delete error]:', d1Err?.message);
+      }
     }
 
-    return res.json({ success: true, deletedId: id });
+    return res.json({
+      success: true,
+      deletedId: id,
+      source: deletedFromD1 ? 'cloudflare_d1' : 'server_memory',
+    });
   } catch (err: any) {
     console.error('Error deleting project:', err.message);
     return res.status(500).json({ error: err.message });
