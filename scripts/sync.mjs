@@ -42,9 +42,14 @@ function getGitHead() {
   return res.stdout.trim();
 }
 
+function hasLocalGitChanges() {
+  const res = runCommand('git', ['status', '--porcelain'], { capture: true });
+  return res.stdout.trim().length > 0;
+}
+
 function needsNpmInstall(beforeHead, afterHead) {
   if (!fs.existsSync(path.join(ROOT_DIR, 'node_modules'))) {
-    console.log('[sync] node_modules not found -> running npm install');
+    console.log('[sync] node_modules not found -> running npm install...');
     return true;
   }
   if (beforeHead === afterHead) {
@@ -59,11 +64,25 @@ function needsNpmInstall(beforeHead, afterHead) {
     .filter(Boolean);
 
   return changedFiles.some(
-    (file) => file === 'package.json' || file === 'package-lock.json',
+    (file) => file === 'package-lock.json' || file === 'package.json',
   );
 }
 
-function ensureVercelLinked() {
+function ensureVercelReady() {
+  const whoami = runCommand(NPX_BIN, ['vercel', 'whoami'], {
+    capture: true,
+    allowFail: true,
+  });
+  if (whoami.status !== 0) {
+    throw new Error(
+      `Vercel CLI is not logged in. Run "${NPX_BIN} vercel login" first, then re-run "${NPM_BIN} run sync".`,
+    );
+  }
+  const user = (whoami.stdout || '').trim().split(/\r?\n/).pop();
+  if (user) {
+    console.log(`[sync] Vercel authenticated as: ${user}`);
+  }
+
   const projectFile = path.join(ROOT_DIR, '.vercel', 'project.json');
   if (fs.existsSync(projectFile)) {
     return;
@@ -73,21 +92,30 @@ function ensureVercelLinked() {
 }
 
 function main() {
-  console.log('[sync] 1/3 Pulling latest code (git pull --ff-only)...');
+  console.log('[sync] 1/3 Checking Git status & pulling latest code...');
   const beforeHead = getGitHead();
-  runCommand('git', ['pull', '--ff-only']);
+  if (hasLocalGitChanges()) {
+    console.warn(
+      '[sync] Uncommitted local changes detected -> skipping "git pull --ff-only".',
+    );
+    console.warn(
+      '[sync] Commit or stash your local changes first, then re-run sync to pull latest code.',
+    );
+  } else {
+    runCommand('git', ['pull', '--ff-only']);
+  }
   const afterHead = getGitHead();
 
   console.log('[sync] 2/3 Checking dependencies...');
   if (needsNpmInstall(beforeHead, afterHead)) {
-    console.log('[sync] Dependency manifest changed -> running npm install...');
+    console.log('[sync] Running npm install...');
     runCommand(NPM_BIN, ['install']);
   } else {
-    console.log('[sync] package.json / package-lock.json unchanged -> skipping npm install.');
+    console.log('[sync] package-lock.json unchanged and node_modules present -> skipping npm install.');
   }
 
-  console.log('[sync] 3/3 Pulling Vercel Development env into .env.local...');
-  ensureVercelLinked();
+  console.log('[sync] 3/3 Checking Vercel login/link & pulling Development env into .env.local...');
+  ensureVercelReady();
   runCommand(NPX_BIN, ['vercel', 'env', 'pull', '.env.local', '--yes']);
 
   console.log('[sync] Done.');

@@ -9,10 +9,15 @@ const NPX_BIN = IS_WIN ? 'npx.cmd' : 'npx';
 const DEFAULT_VERCEL_PROJECT = process.env.VERCEL_PROJECT_NAME || 'yulha-studio';
 
 const VALID_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const PUBLIC_CLIENT_KEY_RE = /^(NEXT_PUBLIC_|VITE_)/;
 const SYSTEM_KEY_PATTERNS = [/^VERCEL$/, /^VERCEL_/, /^TURBO_/, /^NX_/];
 
 function isSystemKey(key) {
   return SYSTEM_KEY_PATTERNS.some((pattern) => pattern.test(key));
+}
+
+function isPublicClientKey(key) {
+  return PUBLIC_CLIENT_KEY_RE.test(key);
 }
 
 function runNpx(args, options = {}) {
@@ -38,9 +43,17 @@ function runNpx(args, options = {}) {
   return result;
 }
 
-function redactSecret(text, secret) {
-  if (!text || !secret) return text || '';
-  return text.split(secret).join('[REDACTED]');
+function redactSecrets(text, secretValues) {
+  if (!text) return '';
+  let masked = String(text);
+  const candidates = [...new Set(secretValues)]
+    .filter((v) => typeof v === 'string' && v.length >= 4)
+    .sort((a, b) => b.length - a.length);
+
+  for (const secret of candidates) {
+    masked = masked.split(secret).join('[REDACTED]');
+  }
+  return masked;
 }
 
 function hasUserKeys(filePath) {
@@ -83,7 +96,14 @@ function resolveEnvFile() {
   throw new Error('Neither .env.local nor .env was found in the project root.');
 }
 
-function ensureVercelLinked() {
+function ensureVercelReady() {
+  const whoami = runNpx(['vercel', 'whoami'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  if (whoami.status !== 0) {
+    throw new Error(
+      `Vercel CLI is not logged in. Run "${NPX_BIN} vercel login" first.`,
+    );
+  }
+
   const projectFile = path.join(ROOT_DIR, '.vercel', 'project.json');
   if (fs.existsSync(projectFile)) {
     return;
@@ -101,7 +121,7 @@ function fetchExistingVercelEnvs() {
   const res = runNpx(['vercel', 'env', 'list', '--json']);
   if (res.status !== 0) {
     throw new Error(
-      `vercel env list failed (exit ${res.status}). Ensure you are logged in with "npx vercel login".`,
+      `vercel env list failed (exit ${res.status}). Ensure you are logged in with "${NPX_BIN} vercel login".`,
     );
   }
 
@@ -131,13 +151,14 @@ function main() {
   console.log(`[env:push] Reading keys from ${label} (values are never printed)...`);
   const parsedEnv = dotenv.parse(fs.readFileSync(envPath, 'utf8'));
   const entries = Object.entries(parsedEnv);
+  const allSecretValues = entries.map(([, val]) => val).filter(Boolean);
 
   if (entries.length === 0) {
     console.log('[env:push] No environment keys found. Nothing to push.');
     return;
   }
 
-  ensureVercelLinked();
+  ensureVercelReady();
   console.log('[env:push] Inspecting existing Vercel environment variables...');
   const remoteEnvs = fetchExistingVercelEnvs();
 
@@ -181,46 +202,67 @@ function main() {
     }
 
     const hasDevOnlyEntry = devEntries.length > 0;
+    const typeArgs = isPublicClientKey(key)
+      ? ['--type', 'config']
+      : ['--no-sensitive'];
 
     if (dryRun) {
-      console.log(`  DRY    ${key} -> ${hasDevOnlyEntry ? 'update' : 'add'} (development)`);
+      const mode = isPublicClientKey(key) ? 'config' : 'development';
+      console.log(
+        `  DRY    ${key} -> ${hasDevOnlyEntry ? 'update' : 'add'} (development, ${mode})`,
+      );
       continue;
     }
 
     if (hasDevOnlyEntry) {
-      const res = runNpx(
-        ['vercel', 'env', 'update', key, '--environment', 'development', '--yes'],
-        { input: value },
-      );
+      const updateArgs = [
+        'vercel',
+        'env',
+        'update',
+        key,
+        '--environment',
+        'development',
+        ...(isPublicClientKey(key) ? ['--type', 'config'] : []),
+        '--yes',
+      ];
+      const res = runNpx(updateArgs, { input: value });
       if (res.status === 0) {
         updated.push(key);
         console.log(`  UPDATE ${key} (development)`);
       } else {
-        const msg = redactSecret((res.stderr || res.stdout || '').trim(), value);
+        const msg = redactSecrets(
+          (res.stderr || res.stdout || '').trim(),
+          allSecretValues,
+        );
         failed.push({ key, reason: msg || `exit ${res.status}` });
-        console.error(`  FAIL   ${key} (update failed: ${msg || `exit ${res.status}`})`);
+        console.error(
+          `  FAIL   ${key} (update failed: ${msg || `exit ${res.status}`})`,
+        );
       }
     } else {
-      const res = runNpx(
-        [
-          'vercel',
-          'env',
-          'add',
-          key,
-          '--environment',
-          'development',
-          '--no-sensitive',
-          '--yes',
-        ],
-        { input: value },
-      );
+      const addArgs = [
+        'vercel',
+        'env',
+        'add',
+        key,
+        '--environment',
+        'development',
+        ...typeArgs,
+        '--yes',
+      ];
+      const res = runNpx(addArgs, { input: value });
       if (res.status === 0) {
         added.push(key);
         console.log(`  ADD    ${key} (development)`);
       } else {
-        const msg = redactSecret((res.stderr || res.stdout || '').trim(), value);
+        const msg = redactSecrets(
+          (res.stderr || res.stdout || '').trim(),
+          allSecretValues,
+        );
         failed.push({ key, reason: msg || `exit ${res.status}` });
-        console.error(`  FAIL   ${key} (add failed: ${msg || `exit ${res.status}`})`);
+        console.error(
+          `  FAIL   ${key} (add failed: ${msg || `exit ${res.status}`})`,
+        );
       }
     }
   }
