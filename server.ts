@@ -16,6 +16,11 @@ if (typeof net.setDefaultAutoSelectFamily === 'function') {
   net.setDefaultAutoSelectFamily(false);
 }
 
+const hadVercelEnv = Boolean(process.env.VERCEL);
+dotenv.config({ path: '.env.local' });
+if (!hadVercelEnv && process.env.VERCEL) {
+  delete process.env.VERCEL;
+}
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
