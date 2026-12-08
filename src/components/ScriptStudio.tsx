@@ -1064,16 +1064,33 @@ export const ScriptStudio: React.FC<ScriptStudioProps> = ({
       {/* Main Workspace Body */}
       <div className="flex-1 overflow-y-auto p-4 bg-slate-50/50">
         {!currentProject ? (
-          <div className="h-full flex flex-col items-center justify-center text-center p-8 space-y-4">
+          <div className="h-full flex flex-col items-center justify-center text-center p-8 space-y-6">
             <div className="w-16 h-16 rounded-3xl bg-indigo-50 border border-indigo-200 flex items-center justify-center text-indigo-600 shadow-sm">
               <Film className="w-8 h-8" />
             </div>
-            <div className="max-w-md space-y-2">
+            <div className="max-w-lg space-y-2">
               <h3 className="text-base font-extrabold text-slate-900">화제의 인물 쇼츠 기획을 시작하세요</h3>
               <p className="text-xs text-slate-500 leading-relaxed font-medium">
                 좌측에서 인물을 선택한 후 우측 상단의 <strong className="text-indigo-600">[쇼츠 대본 자동 생성]</strong> 버튼을 누르면,
                 3초 후킹 멘트, 3초 단위 씬별 에셋 가이드, 사진 업로드, 줌인/팬 모션 효과 및 1080p 영상 변환이 원스톱으로 지원됩니다.
               </p>
+            </div>
+            {/* 3-Step Workflow Pipeline Indicator (Impeccable Hierarchy) */}
+            <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 pt-2">
+              <div className={`flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold ${selectedFigure ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-indigo-50 border-indigo-200 text-indigo-700 shadow-2xs'}`}>
+                <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-extrabold ${selectedFigure ? 'bg-emerald-600 text-white' : 'bg-indigo-600 text-white'}`}>1</span>
+                <span>트렌드 레이더 인물 선택</span>
+              </div>
+              <span className="text-slate-300 font-bold">→</span>
+              <div className={`flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold ${selectedFigure ? 'bg-indigo-50 border-indigo-200 text-indigo-700 shadow-2xs' : 'bg-white border-slate-200 text-slate-400'}`}>
+                <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-extrabold ${selectedFigure ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-500'}`}>2</span>
+                <span>3초 후킹 대본 생성</span>
+              </div>
+              <span className="text-slate-300 font-bold">→</span>
+              <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl border bg-white border-slate-200 text-slate-400 text-xs font-bold">
+                <span className="w-5 h-5 rounded-full bg-slate-200 text-slate-500 flex items-center justify-center text-[11px] font-extrabold">3</span>
+                <span>음성·BGM·쇼츠 제작</span>
+              </div>
             </div>
           </div>
         ) : (

@@ -439,12 +439,18 @@ app.post('/api/gemini/generate-shorts', async (req, res) => {
 2. 가짜 일화, 조작된 대화, 확인되지 않은 악성 루머, 존재하지 않는 사건이나 날조된 에피소드(Hallucination)는 명예훼손 및 허위사실 유포 리스크가 발생하므로 절대 엄격히 금지됩니다.
 3. 연도, 과거 직업, 실제 겪은 고난의 사건, 수상 및 업적 등은 철저히 실제 사실에 입각해야 하며, 극적인 몰입감은 사실을 바탕으로 한 감정선의 흐름과 나레이션 호흡으로만 전달하세요. 허위사실을 임의로 지어내는 것은 절대 불가합니다.
 
-[필수 제작 원칙]
-1. 3초 후킹(Hook) 3가지 다변화:
-   - 옵션 A: 질문형 (시청자에게 직접 질문하여 궁금증 폭발)
-   - 옵션 B: 도발/논란형 (통념을 깨거나 충격적 반전 제시)
-   - 옵션 C: 감성/공감형 (가슴 뭉클한 한마디로 시작)
-2. 3~5초 단위 씬 분할 (정확히 총 ${totalScenes}개 씬):
+[필수 제작 원칙 — Marketing Psychology & 숏폼 리텐션 극대화 구조]
+1. 3초 후킹(Hook) 3가지 다변화 (초반 3초 이탈 방지 & Open Loop 설계):
+   - 공통 규칙: "오늘은 ~에 대해 알아보겠습니다" 같은 AI/교과서식 도입부 절대 금지. 반드시 **구체적 숫자·사건·감각적 디테일**을 포함하고, 결말을 암시하되 '왜/어떻게'는 숨겨 **호기심 갭(Information Gap / Zeigarnik Effect)**을 열어야 합니다.
+   - 옵션 A (question / 호기심 갭 질문형): 시청자의 상식을 건드리며 "왜 그랬을까?"를 참지 못하게 만드는 구체적 질문 (예: "통장 잔고 0원이던 무명 배우가 왜 100억 제안을 거절했을까요?")
+   - 옵션 B (provocative / 패턴 인터럽트·역설형): 통념을 정면으로 뒤집는 충격적 대비(Contrast) 또는 손실 회피(Loss Aversion) 자극 (예: "모두가 천재라 부르지만, 사실 그는 100번 넘게 오디션에서 쫓겨났습니다.")
+   - 옵션 C (emotional / 감성·극단적 대비형): 가장 화려한 현재와 가장 처절했던 과거를 한 문장에 충돌시켜 몰입감 유발 (예: "대상 트로피를 쥔 그날 밤, 그가 가장 먼저 찾아간 곳은 화려한 파티장이 아니었습니다.")
+2. 끝까지 보게 만드는 5단계 리텐션 아크 (3~5초 단위 총 ${totalScenes}개 씬):
+   - [0~3초] Hook (Open Loop): 패턴 인터럽트로 스크롤을 멈추고 미완결 질문/대비 제시
+   - [3~15초] Stakes (위기와 절박함): 주인공이 잃을 뻔한 것, 처절했던 현실(손실 회피·공감 자극)
+   - [15~35초] Turning Point (전환점과 반전): 흐름을 뒤집은 실제 사건, 예상 밖의 선택(감정선 고조)
+   - [35~50초] Payoff (카타르시스): 초반 3초에 열었던 호기심 갭을 완벽히 해소하는 결과와 여운
+   - [50~60초] Loop & Engagement: 시청자가 댓글로 의견을 남기거나 저장·공유하게 만드는 클로징
    - 씬 1번부터 씬 ${totalScenes}번까지 00:00부터 00:${targetDuration === 60 ? '60' : '45'}까지 빈틈없이 이어져야 합니다.
    - 각 씬마다 구글/핀터레스트에서 즉시 검색할 수 있는 "구체적인 이미지 검색어(imageSearchKeyword)"를 제시하세요. (추상적인 단어 금지, 예: "${figureName} 무명시절 지하 단칸방", "${figureName} 눈물의 시상식 소감 고화질")
    - 각 씬마다 연출 효과(visualEffect: 슬로우 줌인, 빠른 흑백 컷전환, 텍스트 하이라이트 등)를 지정하세요.
@@ -1848,6 +1854,111 @@ app.all('/api/tts', async (req, res) => {
   } catch (err: any) {
     console.error('Error in /api/tts:', err.message);
     return res.status(500).json({ error: err.message || 'TTS generation failed' });
+  }
+});
+
+// Endpoint: ElevenLabs Music Generation (music_v2_5) for mood-matched BGM
+app.post('/api/audio/bgm', async (req, res) => {
+  try {
+    const { prompt, mood = 'dramatic', durationMs = 30000 } = req.body || {};
+    const elevenApiKey = process.env.ELEVENLABS_API_KEY || (req.headers['xi-api-key'] as string);
+    if (!elevenApiKey) {
+      return res.status(400).json({ error: 'ELEVENLABS_API_KEY가 설정되지 않았습니다.' });
+    }
+
+    const moodPrompts: Record<string, string> = {
+      dramatic: 'Cinematic emotional piano and subtle strings, building tension, documentary background music, instrumental only',
+      suspense: 'Dark atmospheric synth pulse, suspenseful investigative documentary underscore, instrumental only',
+      inspiring: 'Uplifting warm acoustic guitar and soft orchestral swell, triumphant emotional finish, instrumental only',
+      fast: 'Modern energetic lo-fi hip hop beat with crisp percussion, engaging YouTube Shorts background music, instrumental only',
+    };
+
+    const finalPrompt = (typeof prompt === 'string' && prompt.trim())
+      ? prompt.trim()
+      : (moodPrompts[mood] || moodPrompts.dramatic);
+
+    const elevenRes = await fetch('https://api.elevenlabs.io/v1/music', {
+      method: 'POST',
+      headers: {
+        'xi-api-key': elevenApiKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        prompt: finalPrompt,
+        music_length_ms: Math.min(Math.max(Number(durationMs) || 30000, 10000), 120000),
+        model_id: 'music_v2_5',
+      }),
+    });
+
+    if (!elevenRes.ok) {
+      const errText = await elevenRes.text();
+      return res.status(elevenRes.status).json({ error: `ElevenLabs Music API 오류: ${errText.slice(0, 200)}` });
+    }
+
+    const buffer = Buffer.from(await elevenRes.arrayBuffer());
+    res.set({
+      'Content-Type': 'audio/mpeg',
+      'Content-Length': buffer.length.toString(),
+      'Cache-Control': 'public, max-age=86400',
+      'X-Audio-Engine': 'ElevenLabs-music_v2_5',
+    });
+    return res.end(buffer);
+  } catch (err: any) {
+    console.error('BGM generation error:', err);
+    return res.status(500).json({ error: err.message || 'BGM generation failed' });
+  }
+});
+
+// Endpoint: ElevenLabs Sound Effects Generation (eleven_text_to_sound_v3) for hook & transition SFX
+app.post('/api/audio/sfx', async (req, res) => {
+  try {
+    const { text, preset = 'hook_impact', durationSeconds = 1.5, promptInfluence = 0.6 } = req.body || {};
+    const elevenApiKey = process.env.ELEVENLABS_API_KEY || (req.headers['xi-api-key'] as string);
+    if (!elevenApiKey) {
+      return res.status(400).json({ error: 'ELEVENLABS_API_KEY가 설정되지 않았습니다.' });
+    }
+
+    const sfxPresets: Record<string, string> = {
+      hook_impact: 'Deep cinematic sub bass impact with subtle whoosh, attention-grabbing YouTube Shorts hook',
+      whoosh: 'Clean fast cinematic air whoosh transition',
+      reveal: 'Dramatic tension riser followed by crisp reveal chime',
+      typewriter: 'Crisp mechanical keyboard typing burst for subtitle highlight',
+    };
+
+    const finalText = (typeof text === 'string' && text.trim())
+      ? text.trim()
+      : (sfxPresets[preset] || sfxPresets.hook_impact);
+
+    const elevenRes = await fetch('https://api.elevenlabs.io/v1/sound-generation', {
+      method: 'POST',
+      headers: {
+        'xi-api-key': elevenApiKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        text: finalText,
+        model_id: 'eleven_text_to_sound_v3',
+        duration_seconds: Math.min(Math.max(Number(durationSeconds) || 1.5, 0.5), 10),
+        prompt_influence: Math.min(Math.max(Number(promptInfluence) ?? 0.6, 0), 1),
+      }),
+    });
+
+    if (!elevenRes.ok) {
+      const errText = await elevenRes.text();
+      return res.status(elevenRes.status).json({ error: `ElevenLabs SFX API 오류: ${errText.slice(0, 200)}` });
+    }
+
+    const buffer = Buffer.from(await elevenRes.arrayBuffer());
+    res.set({
+      'Content-Type': 'audio/mpeg',
+      'Content-Length': buffer.length.toString(),
+      'Cache-Control': 'public, max-age=86400',
+      'X-Audio-Engine': 'ElevenLabs-eleven_text_to_sound_v3',
+    });
+    return res.end(buffer);
+  } catch (err: any) {
+    console.error('SFX generation error:', err);
+    return res.status(500).json({ error: err.message || 'SFX generation failed' });
   }
 });
 
